@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم ناصف عمار</title>
+<style>
+:root{color-scheme:light;--bg:#eef0f2;--card:#fff;--ink:#23282d;--line:#d8dce0;--or:#e8690b;--onor:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#181b1e;--card:#23272b;--ink:#eceef0;--line:#383e44;--or:#ff8a2b;--onor:#1d1206}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Tahoma,sans-serif}
+header{background:#343a40;color:#fff;padding:14px;border-bottom:5px solid var(--or);font-weight:700;font-size:18px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px}
+main{padding:0 10px 30px;max-width:700px;margin:auto}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-width:0}
+button.on,button.go{background:var(--or);color:var(--onor);border-color:var(--or)}
+form{display:grid;gap:8px;margin:10px 0}
+.row{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#msg{padding:0 12px;color:var(--or)}
+</style>
+</head>
+<body>
+<header>ناصف عمار للحدايد والبويات</header>
+<div id="msg" role="status"></div>
+<nav id="nav"></nav>
+<main id="view">جاري التحميل…</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,setDoc,updateDoc,deleteDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app=initializeApp({
+  apiKey:"AIzaSyBt1K8_1BUtXOhV_0i1KWtz66iZRm8ulrE",
+  authDomain:"nasef-store.firebaseapp.com",
+  projectId:"nasef-store",
+  storageBucket:"nasef-store.firebasestorage.app",
+  messagingSenderId:"999926306691",
+  appId:"1:999926306691:web:2f9429d95fc1dfb65dc8b6"
+});
+const auth=getAuth(app),db=getFirestore(app);
+const cats=['حدايد وخردوات','معجون','بلاستيك','سيلر وبرايمر','زيت مطفي','زيت لامع','أدوات تشطيب'];
+const states=['جديد','قيد التجهيز','تم الشحن','تم التسليم','ملغي'];
+const $=id=>document.getElementById(id);
+const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let data={products:[],orders:[],coupons:[]},tab='products',edit=null,stops=[];
+const fail=e=>$('msg').textContent='حصل خطأ: '+(e.code==='permission-denied'?'مفيش صلاحية. راجع قواعد الأمان.':e.code||e.message);
+
+function nav(){
+  $('nav').innerHTML=[['products','المنتجات'],['orders','الطلبات'],['coupons','الخصومات'],['out','خروج']].map(([k,t])=>`<button data-tab="${k}" class="${k===tab?'on':''}">${t}</button>`).join('');
+}
+function render(){
+  if(!auth.currentUser)return;
+  nav();let h='';
+  if(tab==='products'){
+    const p=data.products.find(x=>x.id===edit)||{};
+    h=`<form id="pf"><b>${edit?'تعديل منتج':'إضافة منتج'}</b>
+<input name="name" placeholder="اسم المنتج" required value="${esc(p.name)}">
+<select name="category">${cats.map(c=>`<option ${c===p.category?'selected':''}>${c}</option>`).join('')}</select>
+<input name="price" type="number" min="0" step="any" placeholder="السعر" required value="${esc(p.price)}">
+<input name="discount" type="number" min="0" max="90" placeholder="خصم ٪" value="${esc(p.discount||'')}">
+<input name="stock" type="number" min="0" placeholder="الكمية" required value="${esc(p.stock)}">
+<input name="notes" placeholder="ملاحظات / خامة / مقاس / لون" value="${esc(p.notes)}">
+<button class="go">حفظ المنتج</button></form>`+data.products.map(p=>`<div class="row"><div><b>${esc(p.name)}</b><br>${esc(p.category)}، ${esc(p.price)} ج.م، المخزون ${esc(p.stock)}</div><div><button data-edit="${p.id}">تعديل</button> <button data-del="products/${p.id}">حذف</button></div></div>`).join('');
+  }
+  if(tab==='orders')h=data.orders.map(o=>`<div class="row"><div><b>${esc(o.name)}</b>، ${esc(o.city)}<br>${esc(o.phone)}<br>${(Array.isArray(o.items)?o.items:[]).map(i=>esc(i.name)+' × '+esc(i.qty)).join('<br>')}<br>الإجمالي ${esc(o.total)} ج.م</div><select data-order="${o.id}">${states.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')||'مفيش طلبات لسه.';
+  if(tab==='coupons')h=`<form id="cf"><input name="code" placeholder="الكود" required pattern="[A-Za-z0-9]+"><input name="percent" type="number" min="1" max="90" placeholder="النسبة ٪" required><button class="go">إضافة الكود</button></form>`+data.coupons.map(c=>`<div class="row"><b>${esc(c.id)}</b><span>${esc(c.percent)}٪</span><button data-del="coupons/${c.id}">حذف</button></div>`).join('');
+  $('view').innerHTML=h;
+}
+onAuthStateChanged(auth,user=>{
+  stops.forEach(s=>s());stops=[];$('msg').textContent='';
+  if(!user){
+    data={products:[],orders:[],coupons:[]};$('nav').innerHTML='';
+    $('view').innerHTML='<form id="login"><input name="email" type="email" placeholder="إيميل المدير" required><input name="pass" type="password" placeholder="كلمة السر" required><button class="go">دخول</button></form>';
+    return;
+  }
+  stops=Object.keys(data).map(k=>onSnapshot(collection(db,k),s=>{
+    data[k]=s.docs.map(d=>({id:d.id,...d.data()}));
+    // لا نعيد رسم الصفحة أثناء الكتابة في نموذج
+    if(!document.activeElement?.closest('form'))render();
+  },fail));
+  render();
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));$('msg').textContent='';
+  try{
+    if(f.id==='login')await signInWithEmailAndPassword(auth,v.email,v.pass);
+    if(f.id==='pf'){
+      v.price=+v.price;v.discount=+v.discount;v.stock=+v.stock;
+      const id=edit;edit=null;document.activeElement.blur();
+      const job=id?updateDoc(doc(db,'products',id),v):addDoc(collection(db,'products'),v);
+      render();await job;
+    }
+    if(f.id==='cf'){
+      document.activeElement.blur();
+      await setDoc(doc(db,'coupons',v.code.toUpperCase()),{percent:+v.percent});render();
+    }
+  }catch(err){f.id==='login'?$('msg').textContent='الإيميل أو كلمة السر غلط، أو النت فاصل.':fail(err)}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.tab==='out')return signOut(auth);
+  if(d.tab){tab=d.tab;edit=null;b.blur();render()}
+  if(d.edit){edit=d.edit;b.blur();render();scrollTo(0,0)}
+  if(d.del){
+    if(b.textContent!=='تأكيد الحذف'){b.textContent='تأكيد الحذف';return}
+    b.blur();
+    try{await deleteDoc(doc(db,...d.del.split('/')))}catch(err){fail(err)}
+    render();
+  }
+});
+document.addEventListener('change',e=>{
+  const id=e.target.dataset.order;
+  if(id)updateDoc(doc(db,'orders',id),{status:e.target.value}).catch(fail);
+});
+</script>
+</body>
+</html>
